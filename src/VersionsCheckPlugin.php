@@ -10,134 +10,105 @@ use Composer\Plugin\CommandEvent;
 use Composer\Plugin\PluginEvents;
 use Composer\Plugin\PluginInterface;
 use Composer\Repository\RepositoryManager;
-use Composer\Script\Event;
 use Composer\Script\ScriptEvents;
 
 /**
  * @author Sullivan Senechal <soullivaneuh@gmail.com>
  */
-final class VersionsCheckPlugin implements PluginInterface, EventSubscriberInterface
+final class VersionsCheckPlugin implements EventSubscriberInterface, PluginInterface
 {
-    /**
-     * @var Composer
-     */
-    private $composer;
+    private Composer $composer;
+
+    private IOInterface $io;
+
+    private bool $preferLowest = false;
 
     /**
-     * @var IOInterface
+     * @var array{root-packages-only: bool, show-links: bool, vendor: false|string}
      */
-    private $io;
+    private array $options;
 
-    /**
-     * @var VersionsCheck
-     */
-    private $versionsCheck;
+    public static function getSubscribedEvents(): array
+    {
+        return [
+            PluginEvents::COMMAND => [
+                ['command'],
+            ],
+            ScriptEvents::POST_UPDATE_CMD => [
+                ['postUpdate', -100],
+            ],
+        ];
+    }
 
-    /**
-     * @var bool
-     */
-    private $preferLowest;
-
-    /**
-     * @var array
-     */
-    private $options = array();
-
-    /**
-     * {@inheritdoc}
-     */
-    public function activate(Composer $composer, IOInterface $io)
+    public function activate(Composer $composer, IOInterface $io): void
     {
         $this->composer = $composer;
         $this->io = $io;
-        $this->versionsCheck = new VersionsCheck();
         $this->options = $this->resolveOptions();
     }
 
-    /**
-     * {@inheritdoc}
-     */
-    public function deactivate(Composer $composer, IOInterface $io)
-    {
-    }
+    public function deactivate(Composer $composer, IOInterface $io): void {}
 
-    /**
-     * {@inheritdoc}
-     */
-    public function uninstall(Composer $composer, IOInterface $io)
-    {
-    }
+    public function uninstall(Composer $composer, IOInterface $io): void {}
 
-    /**
-     * {@inheritdoc}
-     */
-    public static function getSubscribedEvents()
-    {
-        return array(
-            PluginEvents::COMMAND => array(
-                array('command'),
-            ),
-            ScriptEvents::POST_UPDATE_CMD => array(
-                array('postUpdate', -100),
-            ),
-        );
-    }
-
-    public function command(CommandEvent $event)
+    public function command(CommandEvent $event): void
     {
         $input = $event->getInput();
-        $this->preferLowest = $input->hasOption('prefer-lowest') && true === $input->getOption('prefer-lowest');
+        $this->preferLowest = $input->hasOption('prefer-lowest') && $input->getOption('prefer-lowest') === true;
     }
 
-    public function postUpdate(Event $event)
+    public function postUpdate(): void
     {
-        if (true === $this->preferLowest) {
+        if ($this->preferLowest) {
             return;
         }
 
-        $this->checkVersions($this->composer->getRepositoryManager(), $this->composer->getPackage(), $this->options);
+        $this->checkVersions($this->composer->getRepositoryManager(), $this->composer->getPackage());
     }
 
     /**
      * Tries to get plugin options and resolves them.
      *
-     * @return array
+     * @return array{root-packages-only: bool, show-links: bool, vendor: false|string}
      */
-    private function resolveOptions()
+    private function resolveOptions(): array
     {
-        $pluginConfig = $this->composer->getConfig()
-            ? $this->composer->getConfig()->get('stepanenko3-composer-versions-check')
-            : null;
+        $pluginConfig = $this->composer->getConfig()->get('stepanenko3-composer-versions-check');
 
-        $options = array(
+        $options = [
             'root-packages-only' => false,
             'show-links' => false,
             'vendor' => false,
-        );
+        ];
 
-        if (null === $pluginConfig) {
+        if (!is_array($pluginConfig)) {
             return $options;
         }
 
-        $options['root-packages-only'] = isset($pluginConfig['root-packages-only']) ? (bool) $pluginConfig['root-packages-only'] : $options['root-packages-only'];
-        $options['show-links'] = isset($pluginConfig['show-links']) ? (bool) $pluginConfig['show-links'] : $options['show-links'];
-        $options['vendor'] = isset($pluginConfig['vendor']) ? $pluginConfig['vendor'] : false;
+        $options['root-packages-only'] = (bool) ($pluginConfig['root-packages-only'] ?? false);
+        $options['show-links'] = (bool) ($pluginConfig['show-links'] ?? false);
+        $options['vendor'] = isset($pluginConfig['vendor']) && is_string($pluginConfig['vendor']) && $pluginConfig['vendor'] !== ''
+            ? $pluginConfig['vendor']
+            : false;
 
         return $options;
     }
 
-    private function checkVersions(RepositoryManager $repositoryManager, RootPackageInterface $rootPackage)
+    private function checkVersions(RepositoryManager $repositoryManager, RootPackageInterface $rootPackage): void
     {
+        // A new check per run: `composer update` can run more than once in one process.
+        $versionsCheck = new VersionsCheck();
+
         foreach ($repositoryManager->getRepositories() as $repository) {
-            $this->versionsCheck->checkPackages(
+            $versionsCheck->checkPackages(
                 $repository,
                 $repositoryManager->getLocalRepository(),
                 $rootPackage,
                 $this->options['root-packages-only'],
-                $this->options['vendor'] ?? false,
+                $this->options['vendor'],
             );
         }
 
-        $this->io->write($this->versionsCheck->getOutput($this->options['show-links']), false);
+        $this->io->write($versionsCheck->getOutput($this->options['show-links']), false);
     }
 }

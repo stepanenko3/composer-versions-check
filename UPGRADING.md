@@ -1,5 +1,10 @@
 # Upgrading
 
+## Upgrade from 2.x to 3.0
+
+PHP 8.2+ and Composer 2 are required. The configuration did not change. `VersionsCheck::checkPackages()`
+takes any `RepositoryInterface`, and its last two arguments are optional and typed (`bool`, `string|false`).
+
 ## Upgrade from 1.x to 2.0
 
 ### Version requirement

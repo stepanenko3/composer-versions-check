@@ -11,44 +11,20 @@ use Composer\Package\PackageInterface;
 final class OutdatedPackage
 {
     /**
-     * @var PackageInterface
-     */
-    private $actual;
-
-    /**
-     * @var PackageInterface
-     */
-    private $last;
-
-    /**
-     * @var Link[]
-     */
-    private $links = array();
-
-    /**
      * @param Link[] $links
      */
-    public function __construct(PackageInterface $actual, PackageInterface $last, array $links = null)
-    {
-        $this->actual = $actual;
-        $this->last = $last;
-        if (null !== $links) {
-            $this->links = $links;
-        }
-    }
+    public function __construct(
+        private readonly PackageInterface $actual,
+        private readonly PackageInterface $last,
+        private readonly array $links = [],
+    ) {}
 
-    /**
-     * @return PackageInterface
-     */
-    public function getActual()
+    public function getActual(): PackageInterface
     {
         return $this->actual;
     }
 
-    /**
-     * @return PackageInterface
-     */
-    public function getLast()
+    public function getLast(): PackageInterface
     {
         return $this->last;
     }
@@ -56,7 +32,7 @@ final class OutdatedPackage
     /**
      * @return Link[]
      */
-    public function getLinks()
+    public function getLinks(): array
     {
         return $this->links;
     }
