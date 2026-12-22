@@ -16,18 +16,39 @@
         }
     ],
     "require": {
-        "php": "^5.3 || ^7.0 || ^8.0",
-        "composer-plugin-api": "^1.0 || ^2.0"
+        "php": "^8.2",
+        "composer-plugin-api": "^2.0"
+    },
+    "require-dev": {
+        "composer/composer": "^2.6",
+        "laravel/pint": "^1.24",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^11.0|^12.0|^13.0"
     },
     "autoload": {
         "psr-4": {
             "Stepanenko3\\ComposerVersionsCheck\\": "src/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "Stepanenko3\\ComposerVersionsCheck\\Tests\\": "tests/"
+        }
+    },
     "extra": {
         "class": "Stepanenko3\\ComposerVersionsCheck\\VersionsCheckPlugin",
         "branch-alias": {
-            "dev-master": "2.x-dev"
+            "dev-master": "3.x-dev"
         }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "lint": [
+            "pint --test",
+            "phpstan analyse"
+        ]
+    },
+    "config": {
+        "sort-packages": true
     }
 }

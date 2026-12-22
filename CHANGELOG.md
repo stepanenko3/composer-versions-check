@@ -1,5 +1,18 @@
 # Release Notes
 
+* 3.0.0 (unreleased)
+
+  * Requires PHP 8.2+ and Composer 2 (`composer-plugin-api` ^2.0).
+  * Fix: `composer update` crashed with a `TypeError` after every update when a repository uses `only`,
+    `exclude` or `canonical` (Composer 2 wraps it in a `FilterRepository`).
+  * Fix: "latest is" was not always the highest version (the sort compared with `<>`, so the result depended
+    on the order of the repository).
+  * Fix: a package available in more than one repository was reported once per repository.
+  * Fix: PHP 8.4 deprecation (implicitly nullable parameter) printed on every update.
+  * Branch installs (`dev-main`) are no longer compared.
+  * README: the option is `root-packages-only` (not `ignore-sub-dependencies`), and `vendor` defaults to `false`.
+  * Tests: unit tests and end-to-end tests that run `composer update` in a temporary project; CI.
+
 * 2.0.4 (2020-05-05)
 
   * Composer v2 support

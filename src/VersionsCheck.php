@@ -4,11 +4,9 @@ namespace Stepanenko3\ComposerVersionsCheck;
 
 use Composer\Package\AliasPackage;
 use Composer\Package\Link;
-use Composer\Package\LinkConstraint\VersionConstraint;
 use Composer\Package\PackageInterface;
 use Composer\Package\RootPackageInterface;
-use Composer\Repository\ArrayRepository;
-use Composer\Repository\WritableRepositoryInterface;
+use Composer\Repository\RepositoryInterface;
 use Composer\Semver\Comparator;
 use Composer\Semver\Constraint\Constraint;
 
@@ -18,70 +16,68 @@ use Composer\Semver\Constraint\Constraint;
 final class VersionsCheck
 {
     /**
-     * @var OutdatedPackage[]
+     * Keyed by package name: a package found in several repositories is reported once.
+     *
+     * @var array<string, OutdatedPackage>
      */
-    private $outdatedPackages = array();
+    private array $outdatedPackages = [];
 
-    public function checkPackages(ArrayRepository $distRepository, WritableRepositoryInterface $localRepository, RootPackageInterface $rootPackage, $rootPackagesOnly, $vendorName)
-    {
-        $packages = $localRepository->getPackages();
+    /**
+     * @param RepositoryInterface $distRepository any repository (Composer 2 wraps filtered ones in a FilterRepository)
+     */
+    public function checkPackages(
+        RepositoryInterface $distRepository,
+        RepositoryInterface $localRepository,
+        RootPackageInterface $rootPackage,
+        bool $rootPackagesOnly = false,
+        string | false $vendorName = false,
+    ): void {
         $rootRequires = array_keys($rootPackage->getRequires() + $rootPackage->getDevRequires());
 
-        foreach ($packages as $package) {
+        foreach ($localRepository->getPackages() as $package) {
             // Do not compare aliases. Aliased packages are also provided.
             if ($package instanceof AliasPackage) {
                 continue;
             }
 
-            // No root package are ignored and it is one. Skip.
-            if ($rootPackagesOnly && !\in_array($package->getName(), $rootRequires, true)) {
+            // A dev branch (dev-main) has no version to compare.
+            if ($package->isDev()) {
                 continue;
             }
 
-            // Old composer versions BC
-            $versionConstraint = class_exists('Composer\Semver\Constraint\Constraint')
-                ? new Constraint('>', $package->getVersion())
-                : new VersionConstraint('>', $package->getVersion());
-
-            if ($vendorName !== false) {
-                $parts = explode('/', $package->getName());
-                if ($parts[0] !== $vendorName) {
-                    continue;
-                }
+            if ($rootPackagesOnly && !in_array($package->getName(), $rootRequires, true)) {
+                continue;
             }
 
-            $higherPackages = $distRepository->findPackages($package->getName(), $versionConstraint);
+            if ($vendorName !== false && explode('/', $package->getName())[0] !== $vendorName) {
+                continue;
+            }
 
-            // Remove not stable packages if unwanted
-            // if (true === $rootPackage->getPreferStable()) {
-            $higherPackages = array_filter($higherPackages, function (PackageInterface $package) {
-                return 'stable' === $package->getStability();
-            });
-            // }
+            $latest = $this->latestStable(
+                $distRepository->findPackages($package->getName(), new Constraint('>', $package->getVersion())),
+            );
 
-            // We got higher packages! Let's push it.
-            if (\count($higherPackages) > 0) {
-                // Sort packages by highest version to lowest
-                usort($higherPackages, function (PackageInterface $p1, PackageInterface $p2) {
-                    return Comparator::compare($p1->getVersion(), '<>', $p2->getVersion()) ? 1 : -1;
-                });
+            if ($latest === null) {
+                continue;
+            }
 
-                // Push actual and last package on outdated array
-                $this->outdatedPackages[] = new OutdatedPackage($package, $higherPackages[0], $this->getPackageDepends($localRepository, $package));
+            $known = $this->outdatedPackages[$package->getName()] ?? null;
+
+            if ($known === null || Comparator::greaterThan($latest->getVersion(), $known->getLast()->getVersion())) {
+                $this->outdatedPackages[$package->getName()] = new OutdatedPackage(
+                    $package,
+                    $latest,
+                    $this->getPackageDepends($localRepository, $package),
+                );
             }
         }
     }
 
-    /**
-     * @param bool $showDepends
-     *
-     * @return string
-     */
-    public function getOutput($showDepends = true)
+    public function getOutput(bool $showDepends = true): string
     {
-        $output = array();
+        $output = [];
 
-        if (0 === \count($this->outdatedPackages)) {
+        if (count($this->outdatedPackages) === 0) {
             $output[] = '<info>All packages are up to date.</info>';
         } else {
             $this->createNotUpToDateOutput($output, $showDepends);
@@ -91,20 +87,40 @@ final class VersionsCheck
     }
 
     /**
+     * @param PackageInterface[] $packages
+     */
+    private function latestStable(array $packages): ?PackageInterface
+    {
+        $latest = null;
+
+        foreach ($packages as $package) {
+            if ($package instanceof AliasPackage || $package->getStability() !== 'stable') {
+                continue;
+            }
+
+            if ($latest === null || Comparator::greaterThan($package->getVersion(), $latest->getVersion())) {
+                $latest = $package;
+            }
+        }
+
+        return $latest;
+    }
+
+    /**
      * @return Link[]
      */
-    private function getPackageDepends(WritableRepositoryInterface $localRepository, PackageInterface $needle)
+    private function getPackageDepends(RepositoryInterface $localRepository, PackageInterface $needle): array
     {
-        $depends = array();
+        $depends = [];
 
         foreach ($localRepository->getPackages() as $package) {
             // Skip root package
-            if ($package instanceof RootPackageInterface) {
+            if ($package instanceof RootPackageInterface || $package instanceof AliasPackage) {
                 continue;
             }
 
             foreach ($package->getRequires() as $link) {
-                if ($link->getTarget() === $needle->getName() && !\in_array($link, $depends, true)) {
+                if ($link->getTarget() === $needle->getName() && !in_array($link, $depends, true)) {
                     $depends[] = $link;
                 }
             }
@@ -114,15 +130,15 @@ final class VersionsCheck
     }
 
     /**
-     * @param bool $showLinks
+     * @param list<string> $output
      */
-    private function createNotUpToDateOutput(array &$output, $showLinks = true)
+    private function createNotUpToDateOutput(array &$output, bool $showLinks = true): void
     {
-        $outdatedPackagesCount = \count($this->outdatedPackages);
+        $outdatedPackagesCount = count($this->outdatedPackages);
         $output[] = sprintf(
             '<warning>%d %s not up to date:</warning>',
             $outdatedPackagesCount,
-            1 !== $outdatedPackagesCount ? 'packages are' : 'package is'
+            $outdatedPackagesCount !== 1 ? 'packages are' : 'package is',
         );
         $output[] = '';
 
@@ -131,15 +147,15 @@ final class VersionsCheck
                 '  - <info>%s</info> (<comment>%s</comment>) latest is <comment>%s</comment>',
                 $outdatedPackage->getActual()->getPrettyName(),
                 $outdatedPackage->getActual()->getPrettyVersion(),
-                $outdatedPackage->getLast()->getPrettyVersion()
+                $outdatedPackage->getLast()->getPrettyVersion(),
             );
 
-            if (true === $showLinks) {
+            if ($showLinks) {
                 foreach ($outdatedPackage->getLinks() as $depend) {
                     $output[] = sprintf(
                         '    Required by <info>%s</info> (<comment>%s</comment>)',
                         $depend->getSource(),
-                        $depend->getPrettyConstraint()
+                        $depend->getPrettyConstraint(),
                     );
                 }
             }
